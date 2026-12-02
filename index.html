@@ -59,6 +59,40 @@ dialog p{line-height:1.95}#close-letter{border:1px solid var(--wine);border-radi
 @media(max-height:520px) and (orientation:landscape){#walk-pad,[data-touch-controls] #walk-pad{--diameter:100px;bottom:max(9px,env(safe-area-inset-bottom))}}
 @media(max-height:520px) and (orientation:landscape){.masthead{height:42px}.masthead h1{font-size:18px}.house{width:25px;height:29px;font-size:23px}#stage{height:calc(100svh - 75px);min-height:160px}#guide{margin:4px;font-size:12px}}
 
+/* Use the available landscape canvas even inside portrait-only iPhone viewers. */
+html[data-phone-landscape]{overflow:hidden}
+[data-phone-landscape] body{
+  --safe-left:env(safe-area-inset-left,0px);--safe-top:env(safe-area-inset-top,0px);
+  --safe-right:env(safe-area-inset-right,0px);--safe-bottom:env(safe-area-inset-bottom,0px);
+  position:fixed;top:0;left:0;width:100vw;height:100vh;width:100dvw;height:100dvh;
+  display:flex;flex-direction:column;overflow:hidden;
+  padding:var(--safe-top) max(6px,var(--safe-right)) var(--safe-bottom) max(6px,var(--safe-left));
+}
+[data-phone-turned] body{
+  --safe-left:env(safe-area-inset-top,0px);--safe-top:env(safe-area-inset-right,0px);
+  --safe-right:env(safe-area-inset-bottom,0px);--safe-bottom:env(safe-area-inset-left,0px);
+  left:100vw;left:100dvw;width:100vh;height:100vw;width:100dvh;height:100dvw;
+  transform-origin:0 0;transform:rotate(90deg);
+}
+[data-phone-landscape] .masthead,[data-phone-landscape] main{margin:0;padding:0;width:100%;max-width:none}
+[data-phone-landscape] .masthead{height:36px;flex:none;padding-inline:4px}
+[data-phone-landscape] .masthead h1{font-size:17px}
+[data-phone-landscape] .house{width:23px;height:23px;font-size:21px}
+[data-phone-landscape] #fullscreen{padding:2px 12px;font-size:12px}
+[data-phone-landscape] main{display:flex;flex:1;flex-direction:column;min-height:0}
+[data-phone-landscape] #stage{flex:1;min-height:0;max-height:none;height:auto;border-radius:8px}
+[data-phone-landscape] #walk-pad{--diameter:clamp(82px,25vmin,108px);left:10px;bottom:9px}
+[data-phone-landscape] #place-title{left:10px;top:9px;font-size:14px}
+[data-phone-landscape] #reset{right:10px;bottom:9px}
+[data-phone-landscape] #feedback{bottom:12px}
+[data-phone-landscape] #guide{flex:none;line-height:1.35;font-size:12px;margin:4px}
+/* Modal dialogs live in the top layer, outside the transformed body. */
+[data-phone-turned] #letter{
+  top:50%;left:50%;right:auto;bottom:auto;margin:0;max-width:none;
+  width:min(410px,calc(100dvh - 42px));max-height:calc(100dvw - 24px);
+  transform:translate(-50%,-50%) rotate(90deg);
+}
+
 </style>
 </head>
 <body>
@@ -96,6 +130,96 @@ dialog p{line-height:1.95}#close-letter{border:1px solid var(--wine);border-radi
     <p id="guide"></p>
   </main>
 <script>
+(() => {
+  const {partNames, compressedSize, partSize} = {"partNames":["model-00-2aae2a0fc83485ac706a.bin","model-01-d17af3e2649a1b714317.bin","model-02-67ee6a13b03ab747d1d5.bin","model-03-768b503bc103cf9bb6c9.bin","model-04-6b59d04e22871dd52583.bin","model-05-2b5a8507eb72995c46e4.bin","model-06-356ba252270409738d3b.bin","model-07-8b77f3b5e433608d41f5.bin","model-08-42c30096daae3925273c.bin","model-09-3de4bc4fbc26fe9c43d0.bin","model-10-b0b1d52868f1703a2e93.bin","model-11-9281f77c4e389833829d.bin","model-12-fe296fd7182105e4662b.bin","model-13-c1b704ef5d6de0b3fe28.bin","model-14-02f1fb4a6f4d411b190a.bin","model-15-f5a6344e8221e50b8731.bin","model-16-134ff551d974bfad8e9a.bin","model-17-1e9cafe8d225a5573a74.bin","model-18-79f0608efaa5df06a473.bin","model-19-8d36882ea372dbb45d9a.bin","model-20-00bf70e765303607b615.bin","model-21-5a5facbc3380ebc17b53.bin","model-22-46a82b9df70a2fc008f3.bin","model-23-9ad5b335677bc03d3bdf.bin","model-24-c70212d4c911b2987f67.bin","model-25-8ac2231f56d83e5abe5a.bin","model-26-201eef6a41a922667c7b.bin","model-27-a2a3beb8ca1f0837e84b.bin","model-28-0bbcac8d14133840ddd8.bin","model-29-22171917a683c02666e7.bin","model-30-4391252cdf30d890a3fd.bin","model-31-21e4141b9cb6bc4a6361.bin"],"compressedSize":16472201,"partSize":524288};
+  async function downloadPart(name, expectedLength) {
+    const url = new URL('assets/' + name, document.baseURI);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const controller = new AbortController();
+      let timeout;
+      function restartIdleTimer() {
+        clearTimeout(timeout);
+        timeout = setTimeout(() => controller.abort(), 60000);
+      }
+      restartIdleTimer();
+      let retryable = true;
+      try {
+        const response = await fetch(url, {
+          signal: controller.signal,
+          cache: attempt ? 'reload' : 'default'
+        });
+        if (!response.ok) {
+          retryable = response.status >= 500 || [408, 425, 429].includes(response.status);
+          throw Error('HTTP ' + response.status);
+        }
+        restartIdleTimer();
+        const reader = response.body.getReader();
+        const data = new Uint8Array(expectedLength);
+        let received = 0;
+        try {
+          while (true) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            if (!value.length) continue;
+            restartIdleTimer();
+            if (received + value.length > expectedLength) throw Error('模型分段长度异常');
+            data.set(value, received);
+            received += value.length;
+          }
+        } finally {
+          reader.releaseLock();
+        }
+        if (received !== expectedLength) throw Error('模型分段下载不完整');
+        return data.buffer;
+      } catch (error) {
+        controller.abort();
+        if (!retryable || attempt === 2) {
+          const failure = new Error('小屋模型下载中断，请检查网络后重新进入。', {cause: error});
+          failure.name = 'ModelDownloadError';
+          throw failure;
+        }
+      } finally {
+        clearTimeout(timeout);
+      }
+      await new Promise(resolve => setTimeout(resolve, 450 * (attempt + 1)));
+    }
+  }
+
+  window.CabinEmbeddedModel = async function() {
+    const buffers = new Array(partNames.length);
+    const status = document.getElementById('load');
+    status.textContent = '正在下载小屋模型 0%';
+    let next = 0;
+    let received = 0;
+    let failed = false;
+    async function worker() {
+      while (!failed && next < partNames.length) {
+        const index = next++;
+        const length = Math.min(partSize, compressedSize - index * partSize);
+        try {
+          buffers[index] = await downloadPart(partNames[index], length);
+        } catch (error) {
+          failed = true;
+          throw error;
+        }
+        received += length;
+        if (!failed) status.textContent = '正在下载小屋模型 ' + Math.floor(received * 100 / compressedSize) + '%';
+      }
+    }
+    await Promise.all(Array.from({length: Math.min(4, partNames.length)}, worker));
+    status.textContent = '模型已下载，正在布置林间庭院…';
+    try {
+      const stream = new Blob(buffers).stream().pipeThrough(new DecompressionStream('gzip'));
+      return {bytes: await new Response(stream).arrayBuffer(), views:null};
+    } catch (error) {
+      const failure = new Error('小屋模型解压失败，请重新进入，或使用新版浏览器。', {cause: error});
+      failure.name = 'ModelDecodeError';
+      throw failure;
+    }
+  };
+})();
+
+</script><script>
 /* Walkable floor and solid footprints sampled from this exported cabin in glTF coordinates. */
 (() => {
   'use strict';
@@ -297,6 +421,7 @@ dialog p{line-height:1.95}#close-letter{border:1px solid var(--wine);border-radi
 /* Offline GLB viewer for the birthday cabin. All scene content comes from the model. */
 (() => {
   'use strict';
+  const root = new URL('.', document.currentScript.src || document.baseURI);
   const TAU = 2 * Math.PI;
   const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
   const add = (a,b) => a.map((v,i)=>v+b[i]);
@@ -467,127 +592,39 @@ dialog p{line-height:1.95}#close-letter{border:1px solid var(--wine);border-radi
     function dispose(){for(const t of tests.values())gl.deleteQuery(t.query);gl.deleteProgram(program);}
     return {request,submit,dispose};
   }
-  const partNames = [
-    "model-00-2aae2a0fc83485ac706a.bin",
-    "model-01-d17af3e2649a1b714317.bin",
-    "model-02-67ee6a13b03ab747d1d5.bin",
-    "model-03-768b503bc103cf9bb6c9.bin",
-    "model-04-7d738fc65191033d9573.bin",
-    "model-05-e95ab49a173639fa0925.bin",
-    "model-06-0b5b28d5308365a02649.bin",
-    "model-07-93ec5f5ebee3d99a10ab.bin",
-    "model-08-da135538e37d3646317e.bin",
-    "model-09-686905b622380acbada8.bin",
-    "model-10-3d4ad96e7a383da4022e.bin",
-    "model-11-ed1a12efb478087d7332.bin",
-    "model-12-84726be746bb57b01c57.bin",
-    "model-13-fcebf2571afe765477fd.bin",
-    "model-14-a6e5071e8d78b95989e4.bin",
-    "model-15-d1fe4902a947f82b822b.bin",
-    "model-16-637aff0dee4c0809a7d4.bin",
-    "model-17-07f5027862acdf78ae39.bin",
-    "model-18-bccbecd10a80e4f1a251.bin",
-    "model-19-07f55981b33e2ea8051d.bin",
-    "model-20-7abebeec09fb9cee70eb.bin",
-    "model-21-61ff41b7aa2c0652559d.bin",
-    "model-22-cd3799407b67f92fca8d.bin",
-    "model-23-f6ebb8bd01b45ca23995.bin",
-    "model-24-48a342cf9abdbab4c918.bin",
-    "model-25-445846f8c405b619dd00.bin",
-    "model-26-55334c8c360cb7b4b82d.bin",
-    "model-27-6fe24935106dd125dace.bin",
-    "model-28-e99b062905ba544ec626.bin",
-    "model-29-05f1ecd672d5b3d10d0c.bin",
-    "model-30-3b070d532d87215051c3.bin",
-    "model-31-b5b7023b312f67f42151.bin"
-];
-  const compressedSize = 16472041;
-  const partSize = 512 * 1024;
-
-  async function downloadPart(name, expectedLength) {
-    const url = new URL('assets/' + name, document.baseURI);
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const controller = new AbortController();
-      let timeout;
-      function restartIdleTimer() {
-        clearTimeout(timeout);
-        timeout = setTimeout(() => controller.abort(), 60000);
-      }
-      restartIdleTimer();
-      let retryable = true;
-      try {
-        const response = await fetch(url, {
-          signal: controller.signal,
-          cache: attempt ? 'reload' : 'default'
-        });
-        if (!response.ok) {
-          retryable = response.status >= 500 || [408, 425, 429].includes(response.status);
-          throw Error('HTTP ' + response.status);
-        }
-        restartIdleTimer();
-        const reader = response.body.getReader();
-        const data = new Uint8Array(expectedLength);
-        let received = 0;
-        try {
-          while (true) {
-            const {done, value} = await reader.read();
-            if (done) break;
-            if (!value.length) continue;
-            restartIdleTimer();
-            if (received + value.length > expectedLength) throw Error('模型分段长度异常');
-            data.set(value, received);
-            received += value.length;
-          }
-        } finally {
-          reader.releaseLock();
-        }
-        if (received !== expectedLength) throw Error('模型分段下载不完整');
-        return data.buffer;
-      } catch (error) {
-        controller.abort();
-        if (!retryable || attempt === 2) {
-          const failure = new Error('小屋模型下载中断，请检查网络后重新进入。', {cause: error});
-          failure.name = 'ModelDownloadError';
-          throw failure;
-        }
-      } finally {
-        clearTimeout(timeout);
-      }
-      await new Promise(resolve => setTimeout(resolve, 450 * (attempt + 1)));
-    }
+  function loadLocal() {
+    if(window.CabinPacked) return Promise.resolve(window.CabinPacked);
+    if(!loadLocal.pending) loadLocal.pending = new Promise((resolve,reject) => {
+      const tag=document.createElement('script');
+      tag.src=new URL('assets/cabin.glb.js',root).href;
+      tag.onload=()=>window.CabinPacked ? resolve(window.CabinPacked) : reject(Error('本地模型数据不完整'));
+      tag.onerror=()=>reject(Error('未找到本地模型，请把网页与 assets 文件夹放在一起'));
+      document.head.append(tag);
+    });
+    return loadLocal.pending;
   }
-
   async function readModel() {
-    const buffers = new Array(partNames.length);
-    const status = document.getElementById('load');
-    status.textContent = '正在下载小屋模型 0%';
-    let next = 0;
-    let received = 0;
-    let failed = false;
-    async function worker() {
-      while (!failed && next < partNames.length) {
-        const index = next++;
-        const length = Math.min(partSize, compressedSize - index * partSize);
-        try {
-          buffers[index] = await downloadPart(partNames[index], length);
-        } catch (error) {
-          failed = true;
-          throw error;
+    if(typeof window.CabinEmbeddedModel==='function') return window.CabinEmbeddedModel();
+    if(location.protocol!=='file:'){
+      try{
+        const url=new URL('assets/cabin.glb',root);
+        const res=await fetch(url);
+        if(res.ok) {
+          const bytes=await res.arrayBuffer();
+          if(bytes.byteLength>12 && new DataView(bytes).getUint32(0,true)===0x46546c67)
+            return {bytes,views:null};
         }
-        received += length;
-        if (!failed) status.textContent = '正在下载小屋模型 ' + Math.floor(received * 100 / compressedSize) + '%';
-      }
+      }catch{/* The same offline package is usable from HTTP. */}
     }
-    await Promise.all(Array.from({length: Math.min(4, partNames.length)}, worker));
-    status.textContent = '模型已下载，正在布置林间庭院…';
-    try {
-      const stream = new Blob(buffers).stream().pipeThrough(new DecompressionStream('gzip'));
-      return {bytes: await new Response(stream).arrayBuffer(), views: {"yard":{"name":"Courtyard | \u5168\u666f","type":"orthographic","position":[-15.0,18.850000381469727,15.0],"up":[0.4445565342903137,0.7776498198509216,-0.444556325674057],"target":[0.9465656280517578,0.6177692413330078,-0.9465608596801758],"aspect":1.7777777777777777,"yfov":0,"orthoWidth":40.933868408203125,"matrix":[0.7071067094802856,-1.94473273040785e-08,0.70710688829422,0.0,0.44455647468566895,0.7776498198509216,-0.444556325674057,0.0,-0.5498815178871155,0.6286976933479309,0.5498813986778259,0.0,-15.0,18.850000381469727,15.0,1.0],"projection":[[0.04885929450392723,0.0,0.0,-0.0],[0.0,0.08686096966266632,0.0,-0.0],[0.0,0.0,-0.0020001998636871576,-1.0001999139785767],[0.0,0.0,0.0,1.0]]},"room":{"name":"Cabin | \u95e8\u53e3\u770b\u5411\u4e2d\u592e\u86cb\u7cd5\u684c","type":"perspective","position":[0.0,1.9900000095367432,1.649999976158142],"up":[0.0,0.9982911348342896,-0.05843660235404968],"target":[0.0,1.7504099607467651,-2.442993640899658],"aspect":1.7777777777777777,"yfov":0.9536494998497802,"orthoWidth":6.0,"matrix":[1.0,0.0,0.0,0.0,0.0,0.9982911348342896,-0.05843653902411461,0.0,0.0,0.05843653902411461,0.9982911348342896,0.0,0.0,1.9900000095367432,1.649999976158142,1.0],"projection":[[1.0888890027999878,0.0,0.0,0.0],[0.0,1.935802698135376,0.0,0.0],[0.0,0.0,-1.0001200437545776,-0.12000720202922821],[0.0,0.0,-1.0,0.0]]},"cake":{"name":"Birthday | \u82b7\u82b7\u7684\u86cb\u7cd5\u8fd1\u666f","type":"perspective","position":[0.0,2.880000114440918,-1.3700000047683716],"up":[0.0,0.6770293116569519,-0.7359561920166016],"target":[0.0,1.7392680644989014,-2.4193954467773438],"aspect":1.7777777777777777,"yfov":0.3399093753641527,"orthoWidth":6.0,"matrix":[1.0,0.0,0.0,0.0,0.0,0.6770293116569519,-0.735956072807312,0.0,0.0,0.735956072807312,0.6770293116569519,0.0,0.0,2.880000114440918,-1.3700000047683716,1.0],"projection":[[3.277777671813965,0.0,0.0,0.0],[0.0,5.827160358428955,0.0,0.0],[0.0,0.0,-1.0000699758529663,-0.07000245153903961],[0.0,0.0,-1.0,0.0]]}}};
-    } catch (error) {
-      const failure = new Error('小屋模型解压失败，请重新进入，或使用新版浏览器。', {cause: error});
-      failure.name = 'ModelDecodeError';
-      throw failure;
+    const packed=await loadLocal();
+    const output=new Uint8Array(packed.bytes);
+    let pos=0;
+    for(const chunk of packed.chunks){
+      const raw=atob(chunk);
+      for(let i=0;i<raw.length;i++) output[pos++]=raw.charCodeAt(i);
     }
+    if(pos!==output.length) throw Error('模型数据长度不匹配');
+    return {bytes:output.buffer,views:packed.views};
   }
   function parse(bytes) {
     const view = new DataView(bytes);
@@ -941,17 +978,19 @@ dialog p{line-height:1.95}#close-letter{border:1px solid var(--wine);border-radi
     document.addEventListener('focusin',ev=>{if(ev.target!==canvas) held.clear();},opt);
     window.addEventListener('blur',clearInput,opt);
     canvas.style.touchAction='none';
+    const pointerPoint=options.pointerPoint || ((element,event)=>({x:event.clientX,y:event.clientY}));
     canvas.addEventListener('pointerdown',ev=>{
       if(ev.button!==0||drag||!position||!renderEnabled) return;
       canvas.focus({preventScroll:true});
-      drag={id:ev.pointerId,x:ev.clientX,y:ev.clientY};
+      drag={id:ev.pointerId,...pointerPoint(canvas,ev)};
       canvas.setPointerCapture(ev.pointerId);
     },opt);
     canvas.addEventListener('pointermove',ev=>{
       if(!drag||ev.pointerId!==drag.id) return;
       const k=2.35/Math.max(220,canvas.clientHeight);
-      look((ev.clientX-drag.x)*k,(drag.y-ev.clientY)*k);
-      drag.x=ev.clientX;drag.y=ev.clientY;
+      const point=pointerPoint(canvas,ev);
+      look((point.x-drag.x)*k,(drag.y-point.y)*k);
+      drag.x=point.x;drag.y=point.y;
     },opt);
     for(const name of ['pointerup','pointercancel','lostpointercapture']) canvas.addEventListener(name,ev=>{
       if(drag?.id===ev.pointerId) drag=null;
@@ -1098,6 +1137,8 @@ dialog p{line-height:1.95}#close-letter{border:1px solid var(--wine);border-radi
   const stage=$('#stage'),canvas=$('#model'), pad=$('#walk-pad'), stick=$('#stick');
   const letter=$('#letter'),feedback=$('#feedback');
   const touchLayout=matchMedia('(any-pointer: coarse), (max-width: 760px)');
+  const phonePortrait=matchMedia('(orientation: portrait) and (max-width: 600px)');
+  const phoneWide=matchMedia('(orientation: landscape) and (max-height: 600px)');
   const items=window.CabinItems;
   const titles={yard:'林间庭院',room:'暖灯客厅',cake:'生日桌旁'};
   const controls=new Map();
@@ -1105,10 +1146,21 @@ dialog p{line-height:1.95}#close-letter{border:1px solid var(--wine);border-radi
   let width=1,height=1,toastTimer,nearby=[],feedingUntil=0;
   function measure(){width=canvas.clientWidth;height=canvas.clientHeight;}
   new ResizeObserver(measure).observe(canvas);
+  function pointerPoint(element,event){
+    const rect=element.getBoundingClientRect();
+    if(document.documentElement.hasAttribute('data-phone-turned')){
+      return {x:event.clientY-rect.top,y:rect.right-event.clientX};
+    }
+    return {x:event.clientX-rect.left,y:event.clientY-rect.top};
+  }
   function hint(){
     const touchControls=touchLayout.matches || navigator.maxTouchPoints>0;
-    document.documentElement.toggleAttribute('data-touch-controls',touchControls);
-    $('#guide').textContent=touchControls?'左手推轮盘走路，松手停下。右手拖动画面转头，走近物品后轻点互动。':'拖动左下角轮盘或按 WASD、方向键走路。拖动画面转头，走近物品后点击或按 E 互动。';
+    const phone=(navigator.maxTouchPoints>0 || matchMedia('(pointer: coarse)').matches) && (phonePortrait.matches || phoneWide.matches);
+    const root=document.documentElement;
+    root.toggleAttribute('data-touch-controls',touchControls);
+    root.toggleAttribute('data-phone-landscape',phone);
+    root.toggleAttribute('data-phone-turned',phone && phonePortrait.matches);
+    $('#guide').textContent=touchControls?'左手推轮盘走路，右手拖动画面转头，走近物品后轻点互动。':'拖动左下角轮盘或按 WASD、方向键走路。拖动画面转头，走近物品后点击或按 E 互动。';
   }
   function toast(text){
     clearTimeout(toastTimer);feedback.textContent=text;feedback.hidden=false;
@@ -1207,7 +1259,7 @@ dialog p{line-height:1.95}#close-letter{border:1px solid var(--wine);border-radi
   canvas.addEventListener('pointerup',ev=>{
     if(gesture?.id!==ev.pointerId)return;
     gesture=null;updateMarkers();
-    const rect=canvas.getBoundingClientRect(),x=ev.clientX-rect.left,y=ev.clientY-rect.top;
+    const {x,y}=pointerPoint(canvas,ev);
     const hits=nearby.map(t=>({t,d:Math.hypot(x-t.hit.x*width,y-t.hit.y*height)})).sort((a,b)=>a.d-b.d);
     if(hits[0]?.d<Math.max(24,Math.min(55,height*.075)))act(hits[0].t.item.id);
   });
@@ -1224,8 +1276,8 @@ dialog p{line-height:1.95}#close-letter{border:1px solid var(--wine);border-radi
   }
   function movePad(ev){
     if(padId!==ev.pointerId)return;
-    const r=pad.getBoundingClientRect(),travel=r.width*.31;
-    let x=(ev.clientX-r.left-r.width/2)/travel,y=(ev.clientY-r.top-r.height/2)/travel;
+    const point=pointerPoint(pad,ev),travel=pad.offsetWidth*.31;
+    let x=(point.x-pad.offsetWidth/2)/travel,y=(point.y-pad.offsetHeight/2)/travel;
     const length=Math.hypot(x,y);if(length>1){x/=length;y/=length;}if(length<.1){x=0;y=0;}
     stick.style.transform='translate('+x*travel+'px,'+y*travel+'px)';viewer.setMove(-y,x);
   }
@@ -1245,19 +1297,19 @@ dialog p{line-height:1.95}#close-letter{border:1px solid var(--wine);border-radi
   document.addEventListener('fullscreenchange',()=>{full.textContent=document.fullscreenElement?'退出全屏':'全屏参观';if(ready&&!letter.open)canvas.focus({preventScroll:true});});
   async function start(){
     try{
-      viewer=CabinViewer.create(canvas,{onMove:updatePlace,onFrame:updateMarkers});
+      viewer=CabinViewer.create(canvas,{onMove:updatePlace,onFrame:updateMarkers,pointerPoint});
       await viewer.show('yard');
       ready=true;measure();updateMarkers();$('#load').hidden=true;$('#tools3d').hidden=false;canvas.focus({preventScroll:true});
     }catch(e){
-      console.warn(e);
-      viewer?.dispose();
-      ready=false;
-      $('#load').hidden=true;
+      console.warn(e);viewer?.dispose();ready=false;$('#load').hidden=true;
       if(e.name==='ModelDownloadError'||e.name==='ModelDecodeError') $('#error p').textContent=e.message;
       $('#error').hidden=false;
     }
   }
-  touchLayout.addEventListener?.('change',hint);hint();
+  for(const layout of [touchLayout,phonePortrait,phoneWide]){
+    layout.addEventListener('change',()=>{releasePad();gesture=null;hint();});
+  }
+  hint();
   $('#retry').addEventListener('click',()=>location.reload());
   start();
 })();
