@@ -508,7 +508,12 @@ dialog p{line-height:1.95}#close-letter{border:1px solid var(--wine);border-radi
     const url = new URL('assets/' + name, document.baseURI);
     for (let attempt = 0; attempt < 3; attempt++) {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 45000);
+      let timeout;
+      function restartIdleTimer() {
+        clearTimeout(timeout);
+        timeout = setTimeout(() => controller.abort(), 60000);
+      }
+      restartIdleTimer();
       let retryable = true;
       try {
         const response = await fetch(url, {
@@ -519,10 +524,27 @@ dialog p{line-height:1.95}#close-letter{border:1px solid var(--wine);border-radi
           retryable = response.status >= 500 || [408, 425, 429].includes(response.status);
           throw Error('HTTP ' + response.status);
         }
-        const data = await response.arrayBuffer();
-        if (data.byteLength !== expectedLength) throw Error('模型分段下载不完整');
-        return data;
+        restartIdleTimer();
+        const reader = response.body.getReader();
+        const data = new Uint8Array(expectedLength);
+        let received = 0;
+        try {
+          while (true) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            if (!value.length) continue;
+            restartIdleTimer();
+            if (received + value.length > expectedLength) throw Error('模型分段长度异常');
+            data.set(value, received);
+            received += value.length;
+          }
+        } finally {
+          reader.releaseLock();
+        }
+        if (received !== expectedLength) throw Error('模型分段下载不完整');
+        return data.buffer;
       } catch (error) {
+        controller.abort();
         if (!retryable || attempt === 2) {
           const failure = new Error('小屋模型下载中断，请检查网络后重新进入。', {cause: error});
           failure.name = 'ModelDownloadError';
